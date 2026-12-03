@@ -25,6 +25,7 @@ import platform.UIKit.UINavigationController
 import platform.UIKit.UIViewAutoresizingFlexibleHeight
 import platform.UIKit.UIViewAutoresizingFlexibleWidth
 import platform.UIKit.UIViewController
+import platform.UIKit.navigationController
 import platform.UIKit.navigationItem
 import platform.WebKit.WKNavigationAction
 import platform.WebKit.WKNavigation

@@ -1,10 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <meta-data
+            android:name="com.google.android.gms.wallet.api.enabled"
+            android:value="true" />
         <activity
             android:name="co.pesa.checkout.PesaChallengeActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
             android:launchMode="singleTop" />
+        <provider
+            android:name="co.pesa.checkout.PesaCheckoutInitProvider"
+            android:authorities="${applicationId}.pesa-checkout-init"
+            android:exported="false" />
     </application>
 </manifest>

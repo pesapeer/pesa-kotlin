@@ -50,6 +50,8 @@ kotlin {
             androidMain.dependencies {
                 implementation(libs.ktor.client.okhttp)
                 implementation(libs.androidx.browser)
+                implementation(libs.androidx.activity)
+                implementation(libs.play.services.wallet)
             }
         }
         if (!skipIos) {

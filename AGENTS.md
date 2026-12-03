@@ -61,6 +61,8 @@ Layout:
 |---|---|
 | `checkout/src/commonMain/.../PesaCheckout.kt` | `PesaCheckout`, `PesaCheckoutConfig`: session, pay, poll, await. |
 | `checkout/src/commonMain/.../Model.kt` | Session, attempt, result, `IntentState`, `PesaCheckoutException`. |
+| `checkout/src/*/.../Wallet*.kt` | Apple Pay and Google Pay: `WalletSheet`, `GooglePaySheet` (Android), `ApplePaySheet` (iOS), `googlePayRequestJson`. |
+| `checkout/src/*/.../DeviceId*.kt` | The per-install device ID sent as `deviceId`. Off with `fraudSignals = false`. |
 | `checkout/src/commonMain/.../Card.kt` | Card validation, `CardDetails`. |
 | `checkout/src/commonMain/.../PesaStrings.kt` | `PesaStrings`: language resolution, money format, error messages. |
 | `checkout/src/commonMain/.../strings_*.kt` | One table per language: `en`, `fr`, `frCA`, `zhHans`. |

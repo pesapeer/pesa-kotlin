@@ -16,6 +16,7 @@ import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -38,6 +39,12 @@ data class PesaCheckoutConfig(
     val maxPolls: Int = 60,
     val challengePolls: Int = 200,
     val locale: String? = null,
+    /**
+     * Sends the install's random device ID with each payment, so that
+     * Pesa's fraud checks can count the cards tried from one device. Set
+     * false to send none. See "Fraud signals" in README.md.
+     */
+    val fraudSignals: Boolean = true,
 )
 
 /**
@@ -49,6 +56,7 @@ data class PesaCheckoutConfig(
 class PesaCheckout internal constructor(
     private val config: PesaCheckoutConfig,
     engine: HttpClientEngine,
+    deviceId: String? = if (config.fraudSignals) loadDeviceId() else null,
     private val now: () -> Pair<Int, Int> = ::currentYearMonth,
 ) {
     constructor(config: PesaCheckoutConfig = PesaCheckoutConfig()) :
@@ -60,6 +68,8 @@ class PesaCheckout internal constructor(
         install(ContentNegotiation) { json(this@PesaCheckout.json) }
     }
     private val base = config.checkoutUrl.trimEnd('/')
+    private val deviceId: String? = deviceId.takeIf { config.fraudSignals }
+    private val walletLock = Mutex()
 
     /** Reads the checkout view of the intent: amount, methods, latest attempt. */
     suspend fun session(intentId: String, clientSecret: String): CheckoutSession {
@@ -100,6 +110,7 @@ class PesaCheckout internal constructor(
                         expiryMonth = card.expiryMonth, expiryYear = card.expiryYear,
                         securityCode = card.code(), holderName = card.holderName.trim(),
                         email = email?.trim()?.ifEmpty { null }, saveCard = saveCard,
+                        deviceId = deviceId,
                     ),
                 )
             } }
@@ -135,6 +146,7 @@ class PesaCheckout internal constructor(
                         clientSecret = clientSecret,
                         savedCard = SavedCardReference(token = token, securityCode = code),
                         email = email?.trim()?.ifEmpty { null },
+                        deviceId = deviceId,
                     ),
                 )
             } }
@@ -142,6 +154,65 @@ class PesaCheckout internal constructor(
             return await(intentId, clientSecret, first, openChallenge)
         } finally {
             securityCode?.fill('\u0000')
+        }
+    }
+
+    /**
+     * True when [session] offers [wallet] and [sheet] can pay with it on this
+     * device. Show the wallet button only then.
+     */
+    suspend fun canPayWithWallet(session: CheckoutSession, wallet: WalletKind, sheet: WalletSheet): Boolean =
+        session.offers(wallet) && sheet.isAvailable(wallet, session)
+
+    /**
+     * Pays with Apple Pay or Google Pay and waits for the acquirer's answer,
+     * as [payWithCard] does.
+     *
+     * Reads the session, opens [sheet] for its amount, sends the wallet's
+     * token to the checkout once, then follows the attempt. Throws
+     * [PesaCheckoutException.Code.WALLET_UNAVAILABLE] when the session does
+     * not offer [wallet] (the sheet does not open) or while another wallet
+     * payment is running, and [PesaCheckoutException.Code.WALLET_CANCELLED]
+     * when the payer closes the sheet (nothing is sent).
+     *
+     * A wallet card can still need 3-D Secure. [openChallenge] shows that
+     * page, as for [payWithCard]; the default shows nothing, and the
+     * payment then ends in [PesaCheckoutException.Code.TIMEOUT].
+     */
+    suspend fun payWithWallet(
+        intentId: String,
+        clientSecret: String,
+        wallet: WalletKind,
+        sheet: WalletSheet,
+        email: String? = null,
+        openChallenge: ChallengePresenter = ChallengeOpener {},
+    ): CheckoutResult {
+        if (!walletLock.tryLock()) throw walletException(PesaCheckoutException.Code.WALLET_UNAVAILABLE, locale = config.locale)
+        try {
+            val session = session(intentId, clientSecret)
+            if (!session.offers(wallet)) throw walletException(PesaCheckoutException.Code.WALLET_UNAVAILABLE, session, config.locale)
+            val authorization = sheet.authorize(wallet, session)
+                ?: throw walletException(PesaCheckoutException.Code.WALLET_CANCELLED, session, config.locale)
+            val res = transport(strings(session)) { http.post("$base/c/$intentId/wallet") {
+                contentType(ContentType.Application.Json)
+                setBody(
+                    WalletChargeRequest(
+                        clientSecret = clientSecret, wallet = wallet.method, token = authorization.token,
+                        payer = WalletPayer(
+                            name = walletPayerName(authorization.payerName),
+                            country = authorization.payerCountry.trim(),
+                            email = email?.trim()?.ifEmpty { null },
+                        ),
+                        card = WalletCard(authorization.cardBrand.trim(), authorization.cardLast4.trim())
+                            .takeIf { it.brand.isNotEmpty() || it.last4.isNotEmpty() },
+                        deviceId = deviceId,
+                    ),
+                )
+            } }
+            val first: CheckoutSession = parse(res, session)
+            return await(intentId, clientSecret, first, openChallenge)
+        } finally {
+            walletLock.unlock()
         }
     }
 
@@ -191,7 +262,7 @@ class PesaCheckout internal constructor(
         }
     }
 
-    private suspend inline fun <reified T> parse(res: HttpResponse): T {
+    private suspend inline fun <reified T> parse(res: HttpResponse, session: CheckoutSession? = null): T {
         if (res.status.value in 200..299) return res.body()
         val body = runCatching { json.decodeFromString(ErrorBody.serializer(), res.bodyAsText()) }.getOrNull()?.error
         val code = when (res.status) {
@@ -203,7 +274,8 @@ class PesaCheckout internal constructor(
             HttpStatusCode.TooManyRequests -> PesaCheckoutException.Code.RATE_LIMITED
             else -> PesaCheckoutException.Code.SERVER
         }
-        throw PesaCheckoutException(code, strings().errorMessage(code, body?.field.orEmpty()), gatewayMessage = body?.message.orEmpty())
+        val field = body?.field.orEmpty()
+        throw PesaCheckoutException(code, strings(session).errorMessage(code, field), gatewayMessage = body?.message.orEmpty(), field = field)
     }
 
     /** The client's language: [PesaCheckoutConfig.locale], then [session]'s, then the device. */

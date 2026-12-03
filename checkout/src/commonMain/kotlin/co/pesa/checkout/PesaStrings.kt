@@ -51,6 +51,12 @@ data class PesaStrings(
     val errorTimeout: String,
     val errorChallengeCancelled: String,
     val errorServer: String,
+    /** The payer closed the Apple Pay or Google Pay sheet. */
+    val errorWalletCancelled: String,
+    /** The wallet is not offered for this payment, or this device cannot pay with it. */
+    val errorWalletUnavailable: String,
+    /** The gateway refused the name on the wallet's billing contact (field `payer.name`). */
+    val errorWalletPayerName: String,
     /** What a screen reader calls the in-app 3-D Secure page, which has no title of its own. */
     val challengeLabel: String,
     /** Shown on the 3-D Secure page until the bank's page has loaded. */
@@ -74,7 +80,7 @@ data class PesaStrings(
 
     fun enterSecurityCode(length: Int): String = securityCodeLength.fill("length" to length.toString())
 
-    /** The sentence for an SDK error. [field] is the gateway's field for [PesaCheckoutException.Code.INVALID_CARD]. */
+    /** The sentence for an SDK error. [field] is the gateway's field for [PesaCheckoutException.Code.INVALID_CARD] and [PesaCheckoutException.Code.INVALID_REQUEST]. */
     fun errorMessage(code: PesaCheckoutException.Code, field: String = ""): String = when (code) {
         PesaCheckoutException.Code.INVALID_CARD -> when (field) {
             "cardNumber" -> numberInvalid
@@ -83,7 +89,7 @@ data class PesaStrings(
             "savedCard.token" -> errorSavedCard
             else -> errorInvalidCard
         }
-        PesaCheckoutException.Code.INVALID_REQUEST -> errorInvalidRequest
+        PesaCheckoutException.Code.INVALID_REQUEST -> if (field == "payer.name") errorWalletPayerName else errorInvalidRequest
         PesaCheckoutException.Code.NOT_FOUND -> errorNotFound
         PesaCheckoutException.Code.INTENT_CLOSED -> errorIntentClosed
         PesaCheckoutException.Code.ATTEMPT_IN_PROGRESS -> errorAttemptInProgress
@@ -92,6 +98,8 @@ data class PesaStrings(
         PesaCheckoutException.Code.TIMEOUT -> errorTimeout
         PesaCheckoutException.Code.CHALLENGE_CANCELLED -> errorChallengeCancelled
         PesaCheckoutException.Code.SERVER -> errorServer
+        PesaCheckoutException.Code.WALLET_CANCELLED -> errorWalletCancelled
+        PesaCheckoutException.Code.WALLET_UNAVAILABLE -> errorWalletUnavailable
     }
 
     internal fun entries(): Map<String, String> = mapOf(
@@ -108,7 +116,9 @@ data class PesaStrings(
         "errorIntentClosed" to errorIntentClosed, "errorAttemptInProgress" to errorAttemptInProgress,
         "errorRateLimited" to errorRateLimited, "errorNetwork" to errorNetwork,
         "errorTimeout" to errorTimeout, "errorChallengeCancelled" to errorChallengeCancelled,
-        "errorServer" to errorServer, "challengeLabel" to challengeLabel,
+        "errorServer" to errorServer, "errorWalletCancelled" to errorWalletCancelled,
+        "errorWalletUnavailable" to errorWalletUnavailable, "errorWalletPayerName" to errorWalletPayerName,
+        "challengeLabel" to challengeLabel,
         "challengeConnecting" to challengeConnecting, "challengeCancelQuestion" to challengeCancelQuestion,
         "challengeCancel" to challengeCancel, "challengeKeepGoing" to challengeKeepGoing,
     )

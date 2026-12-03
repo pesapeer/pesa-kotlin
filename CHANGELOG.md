@@ -6,6 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Fraud signals. The SDK sends a random per-install device ID as `deviceId`
+  with each card and saved-card payment. `PesaCheckoutConfig.fraudSignals`
+  (default `true`) turns it off. Android gets the application context from
+  a new `PesaCheckoutInitProvider`. See "Fraud signals" in README.md.
+- Apple Pay and Google Pay. `PesaCheckout.payWithWallet(intentId,
+  clientSecret, wallet, sheet)` opens the wallet sheet, posts the token to
+  the checkout and follows the attempt as for a card;
+  `canPayWithWallet(session, wallet, sheet)` says whether to show the
+  button. `GooglePaySheet(activity)` on Android (adds
+  `com.google.android.gms:play-services-wallet` 20.0.0 and the
+  `com.google.android.gms.wallet.api.enabled` manifest entry),
+  `ApplePaySheet(merchantId)` on iOS, `walletSheet(context,
+  applePayMerchantId)` from common code. The JVM has no wallet. See "Apple
+  Pay and Google Pay" in README.md.
+- `CheckoutSession.wallets` (`ApplePayConfig`, `GooglePayConfig`) and
+  `CheckoutSession.offers(WalletKind)`. `googlePayRequestJson(session)`.
+- `PesaCheckoutException.Code.WALLET_CANCELLED` and `WALLET_UNAVAILABLE`,
+  with `PesaStrings.errorWalletCancelled` and `errorWalletUnavailable`.
+  A wallet name the gateway refuses gives `INVALID_REQUEST` with
+  `PesaStrings.errorWalletPayerName`.
+- `PesaCheckoutException.field`: the request field the gateway refused.
+
 ### Changed
 - 3-D Secure runs in a full-screen web view inside the app by default.
   `challengePresenter(surface, activity)` replaces `defaultChallengeOpener`:

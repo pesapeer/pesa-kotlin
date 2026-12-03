@@ -112,9 +112,54 @@ data class CheckoutSession(
     val savedCardSecurityCode: SavedCardSecurityCode = SavedCardSecurityCode.NEVER,
     /** The tenant's language for this checkout: `en`, `fr`, `fr-CA`, `zh-Hans`, or null. */
     val locale: String? = null,
+    /** What the wallet sheets need. A wallet is here only when the checkout offers it. */
+    val wallets: CheckoutWallets = CheckoutWallets(),
 ) {
     val acceptsCard: Boolean get() = state == IntentState.OPEN && "card" in methods && attempt?.state.let { it == null || it == AttemptState.DECLINED || it == AttemptState.FAILED }
+
+    /** True when [methods] has [wallet] and [wallets] has its configuration. */
+    fun offers(wallet: WalletKind): Boolean = wallet.method in methods && when (wallet) {
+        WalletKind.ApplePay -> wallets.applePay != null
+        WalletKind.GooglePay -> wallets.googlePay != null
+    }
 }
+
+/** A wallet the checkout can take a payment from. [method] is its name in [CheckoutSession.methods]. */
+enum class WalletKind(val method: String) {
+    ApplePay("apple_pay"),
+    GooglePay("google_pay"),
+}
+
+/** What the Apple Pay sheet needs from the session. Networks are in Apple's names, such as `visa` and `masterCard`. */
+@Serializable
+data class ApplePayConfig(
+    val countryCode: String = "",
+    val supportedNetworks: List<String> = emptyList(),
+    val merchantCapabilities: List<String> = emptyList(),
+)
+
+/**
+ * What the Google Pay sheet needs from the session. [environment] is
+ * `TEST` or `PRODUCTION`. [merchantId] is absent in `TEST`. Networks are
+ * in Google's names, such as `VISA` and `MASTERCARD`.
+ */
+@Serializable
+data class GooglePayConfig(
+    val environment: String = "",
+    val countryCode: String = "",
+    val merchantId: String? = null,
+    val merchantName: String = "",
+    val gatewayId: String = "",
+    val gatewayMerchantId: String = "",
+    val allowedCardNetworks: List<String> = emptyList(),
+)
+
+/** The wallets a session offers. A null wallet is not offered. */
+@Serializable
+data class CheckoutWallets(
+    val applePay: ApplePayConfig? = null,
+    val googlePay: GooglePayConfig? = null,
+)
 
 /**
  * What [PesaCheckout.payWithCard] resolves with. It is the client's view
@@ -139,6 +184,8 @@ class PesaCheckoutException(
     message: String,
     cause: Throwable? = null,
     val gatewayMessage: String = "",
+    /** The request field the gateway refused, such as `payer.name`. Empty when it named none. */
+    val field: String = "",
 ) : Exception(message, cause) {
     enum class Code {
         INVALID_CARD,
@@ -152,6 +199,10 @@ class PesaCheckoutException(
         /** The cardholder closed the 3-D Secure page before it finished. */
         CHALLENGE_CANCELLED,
         SERVER,
+        /** The payer closed the wallet sheet. Nothing was charged. */
+        WALLET_CANCELLED,
+        /** The session does not offer the wallet, or this device cannot pay with it. */
+        WALLET_UNAVAILABLE,
     }
 }
 
@@ -165,6 +216,7 @@ internal data class CardChargeRequest(
     val holderName: String,
     val email: String? = null,
     val saveCard: Boolean = false,
+    val deviceId: String? = null,
 )
 
 @Serializable
@@ -172,7 +224,26 @@ internal data class SavedCardChargeRequest(
     val clientSecret: String,
     val savedCard: SavedCardReference,
     val email: String? = null,
+    val deviceId: String? = null,
 )
+
+@Serializable
+internal data class WalletChargeRequest(
+    val clientSecret: String,
+    val wallet: String,
+    val token: String,
+    val payer: WalletPayer,
+    val card: WalletCard? = null,
+    val deviceId: String? = null,
+) {
+    override fun toString(): String = "WalletChargeRequest($wallet)"
+}
+
+@Serializable
+internal data class WalletPayer(val name: String, val country: String, val email: String? = null)
+
+@Serializable
+internal data class WalletCard(val brand: String, val last4: String)
 
 @Serializable
 internal data class SavedCardReference(val token: String, val securityCode: String? = null)

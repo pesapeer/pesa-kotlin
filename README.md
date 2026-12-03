@@ -186,6 +186,92 @@ Rules:
 - The 3-D Secure challenge and the result are the same as for a typed
   card.
 
+## Apple Pay and Google Pay
+
+The session lists the wallets the checkout offers. A wallet is offered
+when `session.methods` has `apple_pay` or `google_pay` and
+`session.wallets` has its configuration: `session.offers(WalletKind.ApplePay)`.
+Your server can turn a wallet off for one payment with `excludeMethods`
+on the intent.
+
+The SDK opens the platform's wallet sheet, sends the wallet's token to
+the checkout once, and follows the attempt as it does for a card.
+
+```kotlin
+val sheet = GooglePaySheet(activity)                 // Android: a ComponentActivity
+// val sheet = ApplePaySheet("merchant.com.example") // iOS: your Apple Pay merchant ID
+// val sheet = walletSheet(activity, "merchant.com.example") // KMP common code
+
+if (checkout.canPayWithWallet(session, WalletKind.GooglePay, sheet)) {
+    // show the Google Pay button
+}
+
+val result = try {
+    checkout.payWithWallet(
+        intentId, clientSecret, WalletKind.GooglePay, sheet,
+        email = email.takeIf { session.needsEmail },
+        openChallenge = challengePresenter(ChallengeSurface.IN_APP, activity),
+    )
+} catch (e: PesaCheckoutException) {
+    when (e.code) {
+        PesaCheckoutException.Code.WALLET_CANCELLED -> return   // the payer closed the sheet: show nothing
+        PesaCheckoutException.Code.WALLET_UNAVAILABLE -> hideWalletButton()
+        else -> showError(e.message)
+    }
+}
+```
+
+What the SDK does:
+
+- `payWithWallet` reads the session. It throws `WALLET_UNAVAILABLE`
+  when the session does not offer the wallet, and the sheet does not
+  open. A second call while one is running throws `WALLET_UNAVAILABLE`
+  and opens no second sheet.
+- The payer closing the sheet throws `WALLET_CANCELLED`. Nothing is sent.
+- The sheet asks for the billing name and address. The SDK sends the
+  name with its whitespace collapsed and cut to 26 characters, and the
+  billing country. A name under 3 characters fails with
+  `INVALID_REQUEST`, `field` `payer.name` and
+  `PesaStrings.errorWalletPayerName` as the message.
+- The token is base64: Apple's `paymentData`, or Google's
+  `tokenizationData.token`. The SDK never logs or keeps it, and leaves it
+  out of `toString()` and of exception messages.
+- A wallet card can still need 3-D Secure. The default `openChallenge`
+  shows nothing. Google Pay cards without a device token (`PAN_ONLY`)
+  always need 3-D Secure, so pass a real challenge opener, as for a card
+  (`challengePresenter(...)`). Without one those payments end in
+  `TIMEOUT`.
+- `result` is the device's view, as for a card. Fulfil on the gateway's
+  event only.
+
+Google Pay (Android):
+
+- The library adds `com.google.android.gms:play-services-wallet` and the
+  manifest entry `com.google.android.gms.wallet.api.enabled`.
+- The sheet's answer is tied to the activity you passed. If that
+  activity is destroyed while the sheet is up (rotation without
+  `configChanges`, process death), the answer is lost and `payWithWallet`
+  throws `WALLET_UNAVAILABLE`. A new `GooglePaySheet` on the new activity
+  can pay again.
+- The sheet uses Google's `TEST` environment when the session says
+  `TEST`, else `PRODUCTION`. Before you go live, Google must approve the
+  app in the Google Pay & Wallet Console.
+- `googlePayRequestJson(session)` gives the `PaymentDataRequest` the
+  sheet sends, if you draw Google's button yourself.
+
+Apple Pay (iOS):
+
+- Create an Apple Pay merchant ID in your Apple developer account. Pass
+  it to `ApplePaySheet(merchantId)`.
+- Add the `com.apple.developer.in-app-payments` entitlement with that
+  merchant ID to the app.
+- The sheet shows one line, the merchant's display name (else the
+  descriptor, else "Pesa"), for the session's amount. It takes Visa and
+  Mastercard, as the session lists them.
+
+The JVM target has no wallet. `walletSheet()` there is never available.
+Wallets need Android or iOS.
+
 ## Language
 
 The SDK ships four languages: `en`, `fr`, `fr-CA` and `zh-Hans`. All
@@ -240,7 +326,8 @@ In `fr` and `fr-CA` the space before the symbol is a no-break space
 
 `PesaCheckoutException.code` is one of the codes below. `message` is in
 the client's language and is safe to show. `gatewayMessage` is the
-gateway's English sentence for support. It can be empty.
+gateway's English sentence for support. It can be empty. `field` is the
+request field the gateway refused, such as `payer.name`, or empty.
 
 | Code | Meaning |
 |---|---|
@@ -253,6 +340,8 @@ gateway's English sentence for support. It can be empty.
 | `NETWORK` | Network error, including a pin mismatch. |
 | `TIMEOUT` | No final state before the poll limit. |
 | `SERVER` | The checkout service failed. |
+| `WALLET_CANCELLED` | The payer closed the Apple Pay or Google Pay sheet. Nothing was charged. |
+| `WALLET_UNAVAILABLE` | The session does not offer the wallet, this device cannot pay with it, or another wallet payment is running. |
 
 ## Certificate pins
 
@@ -279,6 +368,26 @@ Rules:
   `finally` block.
 - `PesaSecureScreen` sets `FLAG_SECURE` on Android. On iOS, the app hides
   the fields on screenshot and background notifications.
+
+## Fraud signals
+
+- The SDK sends a device ID with each card payment. Pesa's fraud checks use
+  it to count the cards tried from one device.
+- The ID is a random UUID. The SDK makes it once and keeps it in the app's
+  storage: `SharedPreferences` on Android, `NSUserDefaults` on iOS. The JVM
+  target sends none.
+- The ID names this install of the app. It is not a hardware ID or the
+  advertising ID. It is not used to track the customer across apps.
+  Removing the app removes it.
+- On Android the SDK adds a `ContentProvider`,
+  `PesaCheckoutInitProvider`, to get the application context. It serves no
+  data.
+- To send no device ID, set `PesaCheckoutConfig(fraudSignals = false)`.
+  Pesa then has less data to stop card testing in your app.
+- Google Play: declare "Device or other IDs", collected for fraud
+  prevention, in the Data safety form. iOS: declare Identifiers > Device ID
+  under App Privacy, and the `NSUserDefaults` reason `CA92.1` in the app's
+  privacy manifest. Check both against the stores' current rules.
 
 ## For AI agents
 
